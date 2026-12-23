@@ -1,0 +1,748 @@
+
+"use client";
+
+import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
+
+type Product = {
+id: string;
+product_code: string;
+product_name: string;
+category: string;
+description: string | null;
+minimum_age: number;
+maximum_age: number;
+size_options: string[];
+image_urls: string[];
+};
+
+type PrivateProduct = {
+product_id: string;
+wholesale_price: number;
+stock_quantity: number;
+};
+
+type CartItem = {
+id: string;
+product_code: string;
+product_name: string;
+image: string;
+quantity: number;
+};
+
+const burgundy = "#651C35";
+const gold = "#B99A63";
+const cream = "#F7F1E7";
+
+export default function HomePage() {
+const [products, setProducts] = useState<Product[]>([]);
+const [privateProducts, setPrivateProducts] =
+useState<Record<string, PrivateProduct>>({});
+const [search, setSearch] = useState("");
+const [loading, setLoading] = useState(true);
+const [error, setError] = useState("");
+const [approved, setApproved] = useState(false);
+const [loggedIn, setLoggedIn] = useState(false);
+const [unreadCount, setUnreadCount] = useState(0);
+const [quantities, setQuantities] = useState<Record<string, number>>({});
+const [cartMessages, setCartMessages] = useState<Record<string, string>>({});
+
+useEffect(() => {
+async function loadProducts() {
+try {
+const { data, error } = await supabase
+.from("products")
+.select(
+"id, product_code, product_name, category, description, minimum_age, maximum_age, size_options, image_urls"
+)
+.eq("is_active", true)
+.order("created_at", { ascending: false });
+
+if (error) throw error;
+
+const productList = (data ?? []) as Product[];
+setProducts(productList);
+
+const { data: userData } = await supabase.auth.getUser();
+
+if (userData.user) {
+setLoggedIn(true);
+
+const {
+count,
+error: notificationError,
+} = await supabase
+.from("notifications")
+.select("id", { count: "exact", head: true })
+.eq("is_read", false);
+
+if (!notificationError) {
+setUnreadCount(count ?? 0);
+}
+
+const { data: profile } = await supabase
+.from("customer_profiles")
+.select("approval_status")
+.eq("id", userData.user.id)
+.single();
+
+if (profile?.approval_status === "approved") {
+setApproved(true);
+
+if (productList.length > 0) {
+const { data: privateData } = await supabase
+.from("product_private")
+.select("product_id, wholesale_price, stock_quantity")
+.in(
+"product_id",
+productList.map((product) => product.id)
+);
+
+if (privateData) {
+const privateMap: Record<string, PrivateProduct> = {};
+
+privateData.forEach((item) => {
+privateMap[item.product_id] = {
+product_id: item.product_id,
+wholesale_price: Number(item.wholesale_price),
+stock_quantity: Number(item.stock_quantity),
+};
+});
+
+setPrivateProducts(privateMap);
+}
+}
+}
+}
+} catch (err) {
+setError(
+err instanceof Error
+? err.message
+: "Unable to load products."
+);
+} finally {
+setLoading(false);
+}
+}
+
+loadProducts();
+}, []);
+
+const filteredProducts = products.filter((product) => {
+const text = search.toLowerCase();
+
+return (
+product.product_name.toLowerCase().includes(text) ||
+product.product_code.toLowerCase().includes(text) ||
+product.category.toLowerCase().includes(text)
+);
+});
+
+function openProduct(productId: string) {
+window.location.href = `/products/${productId}`;
+}
+
+function updateQuantity(productId: string, value: number) {
+setQuantities((previous) => ({
+...previous,
+[productId]: Math.max(6, value),
+}));
+}
+
+function addToCart(product: Product) {
+if (!loggedIn) {
+setCartMessages((previous) => ({
+...previous,
+[product.id]: "Please log in to your customer account first.",
+}));
+return;
+}
+
+if (!approved) {
+setCartMessages((previous) => ({
+...previous,
+[product.id]:
+"Your wholesale account is awaiting approval. Please contact the owner.",
+}));
+return;
+}
+
+const privateData = privateProducts[product.id];
+
+if (!privateData) {
+setCartMessages((previous) => ({
+...previous,
+[product.id]: "Price or stock is unavailable for this product.",
+}));
+return;
+}
+
+const quantity = quantities[product.id] ?? 6;
+
+if (
+!Number.isInteger(quantity) ||
+quantity < 6 ||
+quantity % 6 !== 0
+) {
+setCartMessages((previous) => ({
+...previous,
+[product.id]: "Please select quantity in multiples of 6.",
+}));
+return;
+}
+
+if (quantity > privateData.stock_quantity) {
+setCartMessages((previous) => ({
+...previous,
+[product.id]: `Only ${privateData.stock_quantity} pieces are available.`,
+}));
+return;
+}
+
+try {
+const savedCart = localStorage.getItem("mayur-cart");
+const cart: CartItem[] = savedCart
+? JSON.parse(savedCart)
+: [];
+
+const existing = cart.find(
+(item) => item.id === product.id
+);
+
+if (existing) {
+if (
+existing.quantity + quantity >
+privateData.stock_quantity
+) {
+setCartMessages((previous) => ({
+...previous,
+[product.id]: "Requested quantity exceeds available stock.",
+}));
+return;
+}
+
+existing.quantity += quantity;
+} else {
+cart.push({
+id: product.id,
+product_code: product.product_code,
+product_name: product.product_name,
+image: product.image_urls?.[0] || "",
+quantity,
+});
+}
+
+localStorage.setItem("mayur-cart", JSON.stringify(cart));
+
+setCartMessages((previous) => ({
+...previous,
+[product.id]: "Added to cart successfully!",
+}));
+} catch {
+setCartMessages((previous) => ({
+...previous,
+[product.id]: "Unable to add product to cart.",
+}));
+}
+}
+
+return (
+<main
+style={{
+minHeight: "100vh",
+background: cream,
+color: "#25272B",
+fontFamily: "Arial, sans-serif",
+}}
+>
+<div
+style={{
+background: "#25272B",
+color: cream,
+textAlign: "center",
+padding: 10,
+fontSize: 12,
+letterSpacing: 2,
+}}
+>
+PREMIUM WHOLESALE GIRLS FASHION • INDIA WIDE
+</div>
+
+<header
+style={{
+background: burgundy,
+color: "white",
+padding: "22px 6%",
+display: "flex",
+justifyContent: "space-between",
+alignItems: "center",
+flexWrap: "wrap",
+gap: 15,
+}}
+>
+<div>
+<h1 style={{ margin: 0, fontSize: 30, letterSpacing: 3 }}>
+MAYUR TEXTILES
+</h1>
+
+<p style={{ margin: "6px 0 0", color: "#E8CDA9" }}>
+Wholesale Fashion House
+</p>
+</div>
+
+<div
+style={{
+display: "flex",
+gap: 20,
+flexWrap: "wrap",
+alignItems: "center",
+}}
+>
+<a href="/" style={{ color: "white", textDecoration: "none" }}>
+Home
+</a>
+
+<a
+href="/login"
+style={{ color: "white", textDecoration: "none" }}
+>
+{loggedIn ? "Customer Account" : "Login"}
+</a>
+
+<a
+href="/notifications"
+style={{
+color: "white",
+textDecoration: "none",
+fontWeight: "bold",
+background: "#4B1428",
+padding: "12px 16px",
+borderRadius: 6,
+border: `1px solid ${gold}`,
+}}
+>
+🔔 Notifications
+{loggedIn && unreadCount > 0 && (
+<span
+style={{
+marginLeft: 8,
+background: "#E8CDA9",
+color: burgundy,
+padding: "3px 8px",
+borderRadius: 20,
+fontSize: 12,
+}}
+>
+{unreadCount}
+</span>
+)}
+</a>
+
+<a
+href="/my-orders"
+style={{ color: "white", textDecoration: "none" }}
+>
+My Orders
+</a>
+
+<a
+href="/cart"
+style={{
+color: burgundy,
+background: "#E8CDA9",
+padding: "12px 20px",
+borderRadius: 5,
+textDecoration: "none",
+fontWeight: "bold",
+}}
+>
+MY CART
+</a>
+</div>
+</header>
+
+<section
+style={{
+padding: "70px 7%",
+background: "linear-gradient(120deg, #651C35, #3B1725)",
+color: "white",
+display: "flex",
+justifyContent: "space-between",
+alignItems: "center",
+flexWrap: "wrap",
+gap: 35,
+}}
+>
+<div style={{ maxWidth: 600 }}>
+<p style={{ color: "#D9B77D", letterSpacing: 4, fontSize: 13 }}>
+THE NEW WHOLESALE COLLECTION
+</p>
+
+<h2
+style={{
+fontSize: "clamp(35px, 5vw, 58px)",
+lineHeight: 1.15,
+margin: "20px 0",
+}}
+>
+Beautiful Fashion.
+<br />
+Better Business.
+</h2>
+
+<p style={{ color: "#E8D8D3", fontSize: 17, lineHeight: 1.8 }}>
+Discover premium girls' ethnic wear, party dresses and
+stylish collections for your retail business.
+</p>
+
+<a
+href="#collection"
+style={{
+display: "inline-block",
+background: gold,
+color: "#25272B",
+padding: "16px 28px",
+borderRadius: 5,
+textDecoration: "none",
+fontWeight: "bold",
+marginTop: 20,
+}}
+>
+EXPLORE COLLECTION →
+</a>
+</div>
+
+<div
+style={{
+border: "1px solid #B99A63",
+padding: 35,
+maxWidth: 300,
+background: "rgba(255,255,255,0.06)",
+borderRadius: 10,
+}}
+>
+<p style={{ color: gold, letterSpacing: 3 }}>
+MADE FOR RETAILERS
+</p>
+
+<h3 style={{ fontSize: 27 }}>
+Your Wholesale Fashion Partner
+</h3>
+
+<p style={{ color: "#E8D8D3", lineHeight: 1.7 }}>
+Browse new designs, explore sizes and submit wholesale
+orders conveniently online.
+</p>
+</div>
+</section>
+
+<section
+style={{
+display: "grid",
+gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+gap: 15,
+padding: "30px 6%",
+background: "#FFFFFF",
+}}
+>
+{[
+"Premium Designs",
+"Wholesale Only",
+"Girls Fashion",
+"India-Wide Shipping",
+].map((item) => (
+<div
+key={item}
+style={{
+textAlign: "center",
+padding: 18,
+color: burgundy,
+fontWeight: "bold",
+borderBottom: `2px solid ${gold}`,
+}}
+>
+{item}
+</div>
+))}
+</section>
+
+<section
+id="collection"
+style={{
+maxWidth: 1250,
+margin: "auto",
+padding: "55px 20px",
+}}
+>
+<div style={{ textAlign: "center", marginBottom: 35 }}>
+<p style={{ color: gold, letterSpacing: 4, fontSize: 13 }}>
+OUR LATEST DESIGNS
+</p>
+
+<h2
+style={{
+fontSize: 36,
+color: burgundy,
+margin: "10px 0",
+}}
+>
+Explore Our Collection
+</h2>
+
+<p style={{ color: "#766B66" }}>
+Premium fashion for growing wholesale businesses.
+</p>
+
+<input
+value={search}
+onChange={(e) => setSearch(e.target.value)}
+placeholder="Search designs, categories or product codes..."
+style={{
+width: "90%",
+maxWidth: 550,
+padding: 16,
+border: "1px solid #D9C9C0",
+borderRadius: 8,
+marginTop: 20,
+fontSize: 15,
+background: "white",
+}}
+/>
+</div>
+
+<h3 style={{ color: burgundy, marginBottom: 25 }}>
+Products ({filteredProducts.length})
+</h3>
+
+{loading && <p>Loading products...</p>}
+
+{error && (
+<p style={{ color: "red" }}>
+Could not load products: {error}
+</p>
+)}
+
+{!loading && !error && filteredProducts.length === 0 && (
+<p>No products found. Please check again later.</p>
+)}
+
+<div
+style={{
+display: "grid",
+gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))",
+gap: 25,
+}}
+>
+{filteredProducts.map((product) => {
+const privateData = privateProducts[product.id];
+const quantity = quantities[product.id] ?? 6;
+
+return (
+<article
+key={product.id}
+style={{
+background: "white",
+borderRadius: 12,
+overflow: "hidden",
+border: "1px solid #E8DCD4",
+boxShadow: "0 5px 20px rgba(50,20,30,0.06)",
+}}
+>
+<div
+onClick={() => openProduct(product.id)}
+style={{ cursor: "pointer" }}
+>
+{product.image_urls?.[0] ? (
+<img
+src={product.image_urls[0]}
+alt={product.product_name}
+style={{
+width: "100%",
+height: 290,
+objectFit: "cover",
+}}
+/>
+) : (
+<div
+style={{
+height: 290,
+display: "grid",
+placeItems: "center",
+background: cream,
+}}
+>
+No image available
+</div>
+)}
+
+<div style={{ padding: 20, paddingBottom: 10 }}>
+<p
+style={{
+color: gold,
+fontSize: 12,
+fontWeight: "bold",
+}}
+>
+{product.product_code}
+</p>
+
+<h3 style={{ color: burgundy, margin: "10px 0" }}>
+{product.product_name}
+</h3>
+
+<p style={{ color: "#766B66" }}>
+{product.category}
+</p>
+
+<p style={{ fontSize: 14 }}>
+Age: {product.minimum_age}–{product.maximum_age} years
+</p>
+
+{product.size_options?.length > 0 && (
+<p style={{ fontSize: 13, color: "#766B66" }}>
+Sizes: {product.size_options.join(", ")}
+</p>
+)}
+
+{approved && privateData && (
+<div
+style={{
+marginTop: 12,
+color: burgundy,
+fontWeight: "bold",
+fontSize: 18,
+}}
+>
+₹{privateData.wholesale_price.toLocaleString("en-IN")}
+<span style={{ fontSize: 12 }}> / piece</span>
+</div>
+)}
+
+{approved && (
+<p style={{ fontSize: 13, color: "#766B66" }}>
+Stock: {privateData?.stock_quantity ?? "Unavailable"}
+</p>
+)}
+
+<div
+style={{
+borderTop: "1px solid #EEE2DC",
+paddingTop: 15,
+marginTop: 15,
+color: burgundy,
+fontWeight: "bold",
+}}
+>
+VIEW DESIGN →
+</div>
+</div>
+</div>
+
+<div style={{ padding: "0 20px 20px" }}>
+<label
+style={{
+display: "block",
+fontSize: 13,
+fontWeight: "bold",
+color: burgundy,
+}}
+>
+Wholesale Quantity (multiples of 6)
+
+<input
+type="number"
+min={6}
+step={6}
+value={quantity}
+onChange={(e) =>
+updateQuantity(product.id, Number(e.target.value))
+}
+style={{
+display: "block",
+width: "100%",
+padding: 12,
+marginTop: 8,
+border: "1px solid #D9C9C0",
+borderRadius: 6,
+boxSizing: "border-box",
+}}
+/>
+</label>
+
+<button
+onClick={() => addToCart(product)}
+style={{
+width: "100%",
+marginTop: 15,
+background: burgundy,
+color: "white",
+padding: 14,
+border: "none",
+borderRadius: 6,
+fontWeight: "bold",
+cursor: "pointer",
+}}
+>
+ADD TO CART
+</button>
+
+<button
+onClick={() => openProduct(product.id)}
+style={{
+width: "100%",
+marginTop: 10,
+background: "#E8CDA9",
+color: burgundy,
+padding: 14,
+border: "none",
+borderRadius: 6,
+fontWeight: "bold",
+cursor: "pointer",
+}}
+>
+VIEW PRODUCT
+</button>
+
+{cartMessages[product.id] && (
+<p
+style={{
+marginTop: 12,
+fontSize: 13,
+color: burgundy,
+background: cream,
+padding: 10,
+borderRadius: 6,
+}}
+>
+{cartMessages[product.id]}
+</p>
+)}
+</div>
+</article>
+);
+})}
+</div>
+</section>
+
+<footer
+style={{
+background: "#25272B",
+color: "white",
+textAlign: "center",
+padding: "40px 20px",
+}}
+>
+<h2 style={{ color: "#E8CDA9", letterSpacing: 3 }}>
+MAYUR TEXTILES
+</h2>
+
+<p>Premium Girls Fashion | Wholesale Collection</p>
+
+<p style={{ color: "#BDB5B0", fontSize: 13 }}>
+Wholesale fashion for retailers across India.
+</p>
+</footer>
+</main>
+);
+}
+
